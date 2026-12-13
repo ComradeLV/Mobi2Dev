@@ -1,0 +1,96 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -5,6 +5,11 @@
+ #include "mba_overlay.hpp"
+ #include "realtime_throttle.hpp"
+ #include "video.hpp"
++
++#if defined(__APPLE__) || defined(__linux__)
++#include "install_session.hpp"
++#include "usb_bridge.hpp"
++#endif
+ 
+ #ifdef __EMSCRIPTEN__
+ #include <emscripten.h>
+@@ -42,6 +47,10 @@
+   const bool desktop_session = desktop::should_open_launcher(
+       argc, desktop::launcher_disabled_by_environment());
+   try {
++#if defined(__APPLE__) || defined(__linux__)
++    if (argc > 1 && std::string_view(argv[1]) == "--recover-download-install")
++      return install_session::run(argc, argv);
++#endif
+     for (;;) {
+       g_log.close();
+       g_log.clear();
+@@ -76,6 +85,11 @@
+           bus.internal_rom_fetch_mirror64 = opt.rom_fetch_mirror64;
+         };
+         apply_board_settings();
++#if defined(__APPLE__) || defined(__linux__)
++        std::optional<UsbBridge> bridge;
++        if (std::getenv("MOBI2DEV_USB_PIPE"))
++          bridge.emplace(bus);
++#endif
+         bool rom_big_endian = false;
+         if (opt.rom_endian == "be")
+           rom_big_endian = true;
+@@ -297,6 +311,9 @@
+             SDL_SetWindowTitle(video.win, (session_title + (paused ? " - Paused" : "")).c_str());
+         };
+         auto reset_guest = [&]() {
++#if defined(__APPLE__) || defined(__linux__)
++          if (bridge) bridge->reset();
++#endif
+           game_controller.release(bus);
+           bus.matrix_pressed.fill(0);
+           bus.accelerometer.clear_directions();
+@@ -360,6 +377,10 @@
+           speed_measurement.rebase();
+         };
+         auto run_iteration = [&]() -> bool {
++#if defined(__APPLE__) || defined(__linux__)
++          if (bridge && !bridge->receive())
++            return false;
++#endif
+           if (quit || cpu.halted)
+             return false;
+           if (opt.log && !logging_started &&
+@@ -537,6 +558,10 @@
+               }
+             }
+             cpu.step();
++#if defined(__APPLE__) || defined(__linux__)
++            if (bridge && (cpu.insns % 64 == 0))
++              bridge->step(cpu.insns);
++#endif
+             if (bus.clock_change_generation != pace_clock_generation) {
+               // The clock-writing instruction completes under the old
+               // clock; subsequent instructions use the new selection.
+@@ -549,6 +574,10 @@
+               account_pace_segment();
+               const uint32_t reset_from = cpu.lpc();
+               const bool cpu_only_reset = bus.system_reset_preserve_memory;
++#if defined(__APPLE__) || defined(__linux__)
++              if (bridge && !cpu_only_reset)
++                bridge->reset();
++#endif
+               if (cpu_only_reset) {
+                 bus.system_reset_requested = false;
+                 bus.system_reset_preserve_memory = false;
+@@ -651,7 +680,14 @@
+                     << "\n";
+             }
+           }
+-          if (realtime.enabled && opt.speed_percent == 100 && audio_reserve_low)
++          // Keep the USB transport running at full speed during a file upload.
++          // Rebase the realtime clock so gameplay pacing resumes after it.
++          bool usb_uploading = false;
++#if defined(__APPLE__) || defined(__linux__)
++          usb_uploading = bridge && bridge->uploading();
++#endif
++          if (usb_uploading ||
++              (realtime.enabled && opt.speed_percent == 100 && audio_reserve_low))
+             realtime.rebase();
+           else
+             realtime.wait_until_current();

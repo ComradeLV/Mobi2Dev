@@ -1,0 +1,30 @@
+diff --git a/src/devices.hpp b/src/devices.hpp
+index debb15d..f65bac3 100644
+--- a/src/devices.hpp
++++ b/src/devices.hpp
+@@ -40,9 +40,15 @@ struct NandDevice {
+         return (type & 0x0f) == 0x07;
+     }
+ 
++    bool reading_page() const {
++        return command == 0x00 || command == 0x01 || command == 0x30 || command == 0x50;
++    }
++
+     void recalc() {
+         uint32_t page = selected_page();
+-        if (packed_large_page_mode() && page >= 0x1000) {
++        // The stitched-image fallback is only for reads. Programming an erased
++        // page must use its selected address, even when the shifted page has data.
++        if (reading_page() && packed_large_page_mode() && page >= 0x1000) {
+             auto page_has_programmed_data = [&](uint32_t p) -> bool {
+                 const uint64_t first = uint64_t(p) * kTotalBytesPerPage;
+                 if (first >= bytes.size()) return false;
+@@ -146,7 +152,7 @@ struct NandDevice {
+         } else if (command == 0x70) {
+             // Standard large-page NAND status: bit 6 ready, bit 0 pass/fail.
+             result = status;
+-        } else if (command == 0x00 || command == 0x01 || command == 0x30 || command == 0x50) {
++        } else if (reading_page()) {
+             const uint32_t p = effective + cursor++;
+             const bool remains_in_page = column_valid &&
+                 cursor <= kTotalBytesPerPage - (effective % kTotalBytesPerPage);

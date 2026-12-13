@@ -1,0 +1,90 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -24,15 +24,7 @@
+ endif()
+ 
+ if(EMSCRIPTEN)
+-  set(MOBIGO2_NATIVE_OPTIMIZATIONS OFF CACHE BOOL "" FORCE)
+-  set(SDL2_INCLUDE_DIRS "")
+-  set(SDL2_LIBRARY_DIRS "")
+-  set(SDL2_LIBRARIES "")
+-  set(SDL2_CFLAGS_OTHER "")
+-  set(SDL2_TTF_INCLUDE_DIRS "")
+-  set(SDL2_TTF_LIBRARY_DIRS "")
+-  set(SDL2_TTF_LIBRARIES "")
+-  set(SDL2_TTF_CFLAGS_OTHER "")
++  message(FATAL_ERROR "Mobi2Dev only builds the native companion")
+ else()
+   find_package(SDL2 CONFIG QUIET)
+   if(TARGET SDL2::SDL2)
+@@ -47,8 +39,6 @@
+     find_package(PkgConfig REQUIRED)
+     pkg_check_modules(SDL2 REQUIRED sdl2)
+   endif()
+-  find_package(PkgConfig REQUIRED)
+-  pkg_check_modules(SDL2_TTF REQUIRED SDL2_ttf)
+ endif()
+ 
+ if(MSVC)
+@@ -65,7 +55,7 @@
+   src/bus.hpp
+   src/common.hpp
+   src/cpu.hpp
+-  src/desktop_frontend.cpp
++  src/companion_launcher.cpp
+   src/desktop_frontend.hpp
+   src/desktop_frontend_model.cpp
+   src/devices.hpp
+@@ -75,16 +65,6 @@
+   src/ui_font.hpp
+   src/video.hpp
+ )
+-# Keep the MobiGo 1 system ROM beside source-build executables as well as
+-# in release packages, so the launcher works from any working directory.
+-set_property(TARGET mobigo2_emu APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/firmware/mobigo.bin")
+-add_custom_command(TARGET mobigo2_emu POST_BUILD
+-  COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:mobigo2_emu>/firmware"
+-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+-    "${CMAKE_SOURCE_DIR}/firmware/mobigo.bin"
+-    "$<TARGET_FILE_DIR:mobigo2_emu>/firmware/mobigo.bin"
+-  VERBATIM
+-)
+ if(WIN32)
+   target_link_libraries(mobigo2_emu PRIVATE comdlg32)
+   # Match the distributed Windows launcher: SDL owns WinMain and launching the
+@@ -92,10 +72,9 @@
+   set_property(TARGET mobigo2_emu PROPERTY WIN32_EXECUTABLE TRUE)
+ endif()
+ target_include_directories(mobigo2_emu PRIVATE ${SDL2_INCLUDE_DIRS})
+-target_include_directories(mobigo2_emu PRIVATE ${SDL2_TTF_INCLUDE_DIRS})
+-target_link_directories(mobigo2_emu PRIVATE ${SDL2_LIBRARY_DIRS} ${SDL2_TTF_LIBRARY_DIRS})
+-target_link_libraries(mobigo2_emu PRIVATE ${MOBIGO2_SDL_MAIN_TARGET} ${SDL2_LIBRARIES} ${SDL2_TTF_LIBRARIES})
+-target_compile_options(mobigo2_emu PRIVATE ${SDL2_CFLAGS_OTHER} ${SDL2_TTF_CFLAGS_OTHER} ${MOBIGO2_WARNING_FLAGS})
++target_link_directories(mobigo2_emu PRIVATE ${SDL2_LIBRARY_DIRS})
++target_link_libraries(mobigo2_emu PRIVATE ${MOBIGO2_SDL_MAIN_TARGET} ${SDL2_LIBRARIES})
++target_compile_options(mobigo2_emu PRIVATE ${SDL2_CFLAGS_OTHER} ${MOBIGO2_WARNING_FLAGS})
+ if(MOBIGO2_PGO_GENERATE)
+   target_compile_options(mobigo2_emu PRIVATE -fprofile-instr-generate)
+   target_link_options(mobigo2_emu PRIVATE -fprofile-instr-generate)
+@@ -105,21 +84,6 @@
+   endif()
+   target_compile_options(mobigo2_emu PRIVATE -fprofile-instr-use=${MOBIGO2_PGO_PROFILE})
+   target_link_options(mobigo2_emu PRIVATE -fprofile-instr-use=${MOBIGO2_PGO_PROFILE})
+-endif()
+-if(EMSCRIPTEN)
+-  target_compile_options(mobigo2_emu PRIVATE -sUSE_SDL=2 -sUSE_SDL_TTF=2)
+-  target_link_options(mobigo2_emu PRIVATE
+-    -sUSE_SDL=2
+-    -sUSE_SDL_TTF=2
+-    -sALLOW_MEMORY_GROWTH=1
+-    -sINITIAL_MEMORY=134217728
+-    -sASSERTIONS=1
+-    -sNO_EXIT_RUNTIME=1
+-    -sFORCE_FILESYSTEM=1
+-    --preload-file=${CMAKE_SOURCE_DIR}/firmware/internalrom.bin@/internalrom.bin
+-    --preload-file=${CMAKE_SOURCE_DIR}/firmware/spi.bin@/spi.bin
+-    --preload-file=${CMAKE_SOURCE_DIR}/firmware/nand.us-stitched.bin.part00@/nand.bin.part00
+-  )
+ endif()
+ if(MOBIGO2_NATIVE_OPTIMIZATIONS AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+   target_compile_options(mobigo2_emu PRIVATE $<$<CONFIG:Release>:-march=native>)

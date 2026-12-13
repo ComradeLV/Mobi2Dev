@@ -1,0 +1,72 @@
+--- a/src/usb_panel.hpp
++++ b/src/usb_panel.hpp
+@@ -22,7 +22,7 @@
+     enum class FilePhase {
+         None, PathType, Open, PreSize, PreMeta, Timestamp, Chunk,
+         FinalSize, FinalMeta, Close, NotifyOne, NotifyTwo, VerifyType, VerifyStat,
+-        VerifyOpen, VerifyChunk, VerifyClose
++        VerifyOpen, VerifySeek, VerifyChunk, VerifyClose
+     };
+     enum class BotPhase { Idle, SendCbw, SendData, ReceiveData, ReceiveCsw };
+ 
+@@ -138,7 +138,10 @@
+     // Returns 1 when a command completes, 0 while it is in progress, -1 on error.
+     int poll_bot(Bus &bus) {
+         if (bot_phase == BotPhase::Idle) return 0;
+-        if (bus.cycles > deadline) { fail("USB MASS STORAGE TIMEOUT"); return -1; }
++        if (bus.cycles > deadline) {
++            fail("USB mass storage timed out at sector " + std::to_string(current_lba) + " during " + status);
++            return -1;
++        }
+         if (bot_phase == BotPhase::SendCbw) {
+             if (!bus.usb_host_send_bulk_out(cbw.data(), cbw.size())) return 0;
+             bot_phase = bot_write ? BotPhase::SendData : BotPhase::ReceiveData;
+@@ -355,6 +358,8 @@
+             begin_path_command(bus, 0x09);
+         } else if (next == FilePhase::VerifyOpen) {
+             begin_path_command(bus, 0x02, 1);
++        } else if (next == FilePhase::VerifySeek) {
++            begin_mailbox_command(bus, mailbox_command(0x0c, uint32_t(position), file_handle));
+         } else if (next == FilePhase::VerifyChunk) {
+             begin_file_read_chunk(bus);
+         } else if (next == FilePhase::VerifyClose) {
+@@ -365,7 +370,7 @@
+     }
+ 
+     void begin_file_chunk(Bus &bus) {
+-        static constexpr size_t kChunkBytes = 0x80 * 512;
++        static constexpr size_t kChunkBytes = 8 * 512;
+         chunk_bytes = std::min(kChunkBytes, expected - position);
+         const size_t wire_bytes = (chunk_bytes + 511) & ~size_t(511);
+         command_bytes = mailbox_command(0x04, file_handle, uint32_t(wire_bytes));
+@@ -378,9 +383,9 @@
+     }
+ 
+     void begin_file_read_chunk(Bus &bus) {
+-        // Captured file reads request 0x28000-byte stream chunks, delivered
+-        // through 128-, 128-, and 64-sector reply doorbells.
+-        static constexpr size_t kChunkBytes = 0x28000;
++        // Keep Downloads reads within one eight-sector window. Each window
++        // starts with an explicit seek to the offset being verified.
++        static constexpr size_t kChunkBytes = 8 * 512;
+         chunk_bytes = std::min(kChunkBytes, expected - position);
+         const size_t wire_bytes = (chunk_bytes + 511) & ~size_t(511);
+         command_bytes = mailbox_command(0x03, file_handle, uint32_t(wire_bytes));
+@@ -566,6 +571,8 @@
+                 return;
+             }
+             position = 0;
++            begin_file_phase(bus, FilePhase::VerifySeek);
++        } else if (file_phase == FilePhase::VerifySeek) {
+             begin_file_phase(bus, FilePhase::VerifyChunk);
+         } else if (file_phase == FilePhase::VerifyClose) {
+             finish_operation();
+@@ -673,7 +680,7 @@
+         }
+         if (stage == Stage::FileReadAck) {
+             position += chunk_bytes;
+-            if (position < expected) begin_file_phase(bus, FilePhase::VerifyChunk);
++            if (position < expected) begin_file_phase(bus, FilePhase::VerifySeek);
+             else begin_file_phase(bus, FilePhase::VerifyClose);
+             return;
+         }
