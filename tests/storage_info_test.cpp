@@ -90,6 +90,17 @@ int main() {
         return access.allows(base, base + requestOffset, 1, packet);
     };
     DownloadsRestoreAccess system({catalog}, "A:\\GBENG\\MM.MBA");
+    DownloadsRestoreAccess cleanup({}, allowedPath);
+    Payload writeCatalog(512, 0);
+    writeCatalog[0] = 2;
+    writeCatalog[46] = 2;
+    std::copy(catalog.begin(), catalog.end(), writeCatalog.begin() + 4);
+    if (cleanup.allows(base, base + requestOffset, 1, writeCatalog) ||
+        remove(cleanup, catalog) || remove(cleanup, "A:\\GBENG\\03000050.MBA") ||
+        !remove(cleanup, allowedPath) || remove(cleanup, allowedPath)) {
+        std::cerr << "Cleanup must allow only a single removal and no catalog writes\n";
+        return 1;
+    }
     DownloadsRestoreAccess mismatch({"A:\\DEGER\\MBASORT.LST"}, allowedPath);
     if (remove(restore, allowedPath) || remove(system, "A:\\GBENG\\MM.MBA") ||
         remove(mismatch, allowedPath) || remove(deletion, catalog) ||

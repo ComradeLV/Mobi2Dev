@@ -2,6 +2,8 @@
 
 Start with the [desktop build](README.md#build-on-macos) and [development guide](docs/development.md). Keep bug fixes focused and include a regression test with synthetic data where possible.
 
+For desktop changes, follow the [UI checklist](desktop/AGENTS.md). Use shared themed controls and review both color themes, including keyboard focus and disabled states.
+
 ## Report a problem
 
 Include the macOS version, CPU architecture, project revision, build options and connection type. Give the shortest steps that reproduce the problem, what you expected and what happened. For virtual USB timeouts, mention whether the window reopened and whether the game was present after reboot.

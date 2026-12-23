@@ -1,10 +1,12 @@
 #pragma once
 
+#include <QCheckBox>
 #include <QIcon>
 #include <QPainter>
 #include <QPalette>
 #include <QPixmap>
 #include <QString>
+#include <QStyleOptionButton>
 
 namespace appearance {
 
@@ -97,6 +99,36 @@ inline QPixmap glyph(Icon icon, const QColor &color, int size) {
     return pixmap;
 }
 
+// Qt stylesheets replace the native check mark along with the indicator.
+// Keep Qt's label, focus, hit testing and accessibility, and draw a scalable tick.
+class CheckBox final : public QCheckBox {
+public:
+    explicit CheckBox(const QString &text, QWidget *parent = nullptr) : QCheckBox(text, parent) {
+        setProperty("themed", true);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        QCheckBox::paintEvent(event);
+        if (checkState() == Qt::Unchecked) return;
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const auto box = style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, this);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(box.topLeft());
+        painter.scale(box.width() / 18.0, box.height() / 18.0);
+        painter.setPen(QPen(QColor("#161529"), 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (checkState() == Qt::PartiallyChecked) {
+            painter.drawLine(QPointF(4.5, 9), QPointF(13.5, 9));
+        } else {
+            const QPointF tick[]{{4.5, 9}, {7.5, 12}, {13.5, 5.8}};
+            painter.drawPolyline(tick, 3);
+        }
+    }
+};
+
 inline QPixmap themePreview(bool purple) {
     QPixmap preview(224, 124);
     preview.setDevicePixelRatio(2);
@@ -158,6 +190,22 @@ inline QString stylesheet(bool purple) {
                             border-radius: 10px; padding: 9px 12px; }
     QLabel[role="step"] { color: @accent; font-size: 12px; font-weight: 700; }
     QLabel[role="success"] { color: #76e3a8; font-weight: 650; }
+    QCheckBox[themed="true"] { spacing: 10px; min-height: 24px; font-weight: 600; }
+    QCheckBox[themed="true"]::indicator {
+        width: 16px; height: 16px; border: 1px solid @muted; border-radius: 5px; background: @rail;
+    }
+    QCheckBox[themed="true"]::indicator:hover { border-color: @accent; background: @hover; }
+    QCheckBox[themed="true"]::indicator:checked, QCheckBox[themed="true"]::indicator:indeterminate {
+        border-color: @accent; background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 @accent,stop:1 @accentEnd);
+    }
+    QCheckBox[themed="true"]::indicator:checked:hover { background: @accent; }
+    QCheckBox[themed="true"]::indicator:focus { border-color: @light; }
+    QCheckBox[themed="true"]:focus { color: @accent; }
+    QCheckBox[themed="true"]:disabled { color: @muted; }
+    QCheckBox[themed="true"]::indicator:disabled { border-color: @line; background: @soft; }
+    QCheckBox[themed="true"]::indicator:checked:disabled { background: @muted; }
+    /* Align wrapped hints with the label after the 18px indicator and 10px gap. */
+    QLabel[role="checkHint"] { padding-left: 28px; color: @muted; }
     QPushButton {
         background: @soft; border: 1px solid @line; border-radius: 9px;
         min-height: 19px; padding: 9px 15px; font-size: 13px; font-weight: 600;

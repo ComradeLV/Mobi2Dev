@@ -21,6 +21,8 @@ public:
         reply("HELLO 3");
     }
 
+    bool cableBusy() const { return pending != Pending::None || bus.usb_host_connected; }
+    bool attaching() const { return pending == Pending::Attach; }
     bool uploading() const { return pending == Pending::Upload; }
 
     // Only the emulation thread touches the bus or USB controller.

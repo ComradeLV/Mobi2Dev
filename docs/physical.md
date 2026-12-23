@@ -29,7 +29,9 @@ The backup includes the active regional Downloads catalog and the MBA files foun
 
 ## Change and disconnect
 
-Follow the [install or delete steps](games.md). Mobi2Dev also saves a verified recovery ZIP before each physical change. Check the path in the result. Keep USB connected until the operation and refresh finish. Do not retry a failed write blindly. Reconnect and compare the current list with the backup first.
+Follow the [install or delete steps](games.md). Physical installs save a verified recovery ZIP by default. You can skip it for one install if you already have a current backup. If a requested backup fails, the install stops. Deletion, [cleanup of incomplete transfers](games.md#remove-an-incomplete-physical-transfer) and restore always require a new verified ZIP. Check the path in the result.
+
+Keep USB connected until the operation and refresh finish. Do not retry a failed write blindly. Reconnect and compare the current list with the backup first.
 
 Quit Mobi2Dev, eject the remounted volume in Finder and unplug the cable after ejection completes. Power the console off and back on before launching the new game from **My Downloads → Games**. A first launch directly after USB use has produced a black screen on hardware. A restart helped in the reported case. Compatibility with other games and devices remains unverified.
 

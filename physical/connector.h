@@ -20,5 +20,8 @@ BackupResult backupPhysicalDownloads(const QString &path);
 RestorePreview previewPhysicalRestore(const QString &path);
 BackupResult restorePhysicalDownloads(const QString &sourcePath, const RestorePlan &plan);
 InstallPreview previewPhysicalInstall(const QString &path);
-BackupResult installPhysicalGame(const QString &sourcePath, const InstallPlan &plan);
+BackupResult removePhysicalPartial(const QString &backupDirectory, const PartialInstall &partial);
+enum class InstallBackup { Create, SkipOnce };
+BackupResult installPhysicalGame(const QString &sourcePath, const InstallPlan &plan,
+                                 InstallBackup backup = InstallBackup::Create);
 BackupResult deletePhysicalGame(const QString &backupDirectory, const Game &game, quint64 identity);

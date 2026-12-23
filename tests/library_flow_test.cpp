@@ -1,5 +1,6 @@
 #include "librarywindow.h"
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QElapsedTimer>
@@ -14,18 +15,31 @@
 
 // The UI test links this connector instead of a platform USB implementation.
 static std::atomic_int installs{0}, deletions{0};
+static std::atomic_int cleanups{0};
+static std::atomic_bool incomplete{false};
+static std::atomic<InstallBackup> lastBackup{InstallBackup::Create};
 Library browsePhysicalDownloads() { return {"Test", "Waiting for connection", {}, false}; }
 DeviceInfo readPhysicalDeviceInfo() { return {StorageInfo{100000, 90000}, {}, 42}; }
 Library readPhysicalDownloads() {
     Library result{"Test", {}, {{"03000001.MBA", "1", "GBENG", "Original"}}, true, 42};
-    if (installs && !deletions)
+    if (installs > deletions)
         result.games.append({"04999998.MBA", "1", "GBENG", "Practice", {}, 9000, "new", "header"});
     return result;
 }
 InstallPreview previewPhysicalInstall(const QString &) {
+    if (incomplete)
+        return {std::nullopt, {}, PartialInstall{"GBENG", "old", "04999998.MBA", QByteArray(9000, 0), 4096, 42}};
     return {InstallPlan{"GBENG", "old", "new", "04999998.MBA", {}, "Practice", true, 42}, {}};
 }
-BackupResult installPhysicalGame(const QString &, const InstallPlan &) {
+BackupResult removePhysicalPartial(const QString &directory, const PartialInstall &partial) {
+    if (directory.isEmpty() || partial.deviceIdentity != 42 || partial.partialBytes != 4096)
+        return {"Unexpected cleanup", false};
+    ++cleanups;
+    incomplete = false;
+    return {"Cleanup verified", true};
+}
+BackupResult installPhysicalGame(const QString &, const InstallPlan &, InstallBackup backup) {
+    lastBackup = backup;
     ++installs;
     return {"Installed", true};
 }
@@ -89,17 +103,43 @@ int main(int argc, char **argv) {
         window.findChild<QComboBox *>()->setCurrentIndex(1);
         click("Initialize connection");
         wait("Install Game");
+        auto *backup = window.findChild<QCheckBox *>("installBackup");
+        check(backup && backup->isVisible() && backup->isChecked(), "Backups must default to on");
+        check(backup->property("themed").toBool(), "Install must use the shared themed checkbox");
+        const auto backupDescription = backup->accessibleDescription();
+        check(!backupDescription.isEmpty(), "Backup guidance must be available to assistive technology");
+        backup->click();
+        wait("Install without backup");
+        check(backup->accessibleDescription() != backupDescription, "Update guidance when opting out");
         check(installs == 0, "Connection must never commit a game");
         click("Cancel");
         check(wait("Game Library")->isChecked(), "Cancel must restore library");
         click("Game browser");
         click("Install game…");
         click("Install…");
+        wait("Install Game");
+        check(backup->isChecked(), "Cancelling must discard the skip choice");
         click("Cancel");
         wait("Back to browser");
         check(installs == 0, "Cancel must leave the device intact");
+        incomplete = true;
         click("Install…");
-        click("Install Game");
+        wait("Remove incomplete file");
+        check(!backup->isVisible() && !find("Install Game"), "Cleanup must not offer a backup opt-out or install");
+        click("Cancel");
+        check(cleanups == 0, "Cancelled cleanup must leave the file alone");
+        click("Install…");
+        click("Remove incomplete file");
+        click("View on device");
+        wait("Refresh");
+        check(cleanups == 1 && installs == 0 && deletions == 0, "Cleanup must not install or delete a listed game");
+        click("Install game…");
+        click("Install…");
+        wait("Install Game");
+        backup->click();
+        click("Install without backup");
+        wait("View on device");
+        check(lastBackup == InstallBackup::SkipOnce && !backup->isVisible(), "Expected a single opt-out");
         click("View on device");
         wait("Refresh");
         wait("Details");
@@ -121,7 +161,13 @@ int main(int argc, char **argv) {
         check(deletions == 1, "Confirmation must delete the selected game exactly once");
         check(!find("Delete…"), "The deleted entry must disappear from the browser");
         click("Install game…");
-        wait("Install…");
+        click("Install…");
+        click("Install Game");
+        click("View on device");
+        wait("Refresh");
+        check(installs == 2 && lastBackup == InstallBackup::Create, "Next install must default to backup");
+        click("Install game…");
+        wait("Verify…");
         click("Back to browser");
         QFile index(tmp.filePath("MBASORT.LST"));
         check(index.open(QIODevice::WriteOnly) && index.write("0001\r\n04999998.MBA 1\r\n") > 0, "Saved index fixture");

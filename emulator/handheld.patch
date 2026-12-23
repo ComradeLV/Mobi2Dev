@@ -1,0 +1,185 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -5,6 +5,7 @@
+ #include "mba_overlay.hpp"
+ #include "realtime_throttle.hpp"
+ #include "video.hpp"
++#include "handheld.hpp"
+ 
+ #if defined(__APPLE__) || defined(__linux__)
+ #include "install_session.hpp"
+@@ -165,6 +166,22 @@
+         Audio audio;
+         GameControllerInput game_controller;
+         SessionResources session_resources{bus, video, audio, game_controller};
++        Handheld frame;
++        auto cableBusy = [&]() {
++#if defined(__APPLE__) || defined(__linux__)
++          if (bridge) return bridge->cableBusy();
++#endif
++          return bus.usb_host_connected;
++        };
++        auto frameInput = [&](std::string_view name, bool pressed) {
++          if (name == "lcd") bus.set_touch(false, bus.touch_adc_x, bus.touch_adc_y);
++          else if (auto key = matrix_key_from_name(name))
++            bus.set_matrix_key(key->row, key->column, pressed);
++        };
++        auto frameTouch = [&](int x, int y) {
++          auto adc = screen_to_touch_adc(x, y, Video::W, Video::H);
++          bus.set_touch(true, adc.x, adc.y);
++        };
+         bool fullscreen_active = opt.fullscreen;
+         std::string session_title = opt.mobigo1_rom.empty() ? "MobiGo 2 Emulator" : "MobiGo 1 Emulator";
+         auto initialize_video = [&]() {
+@@ -173,8 +190,9 @@
+                         opt.integer_scaling ? "0" : "1");
+           }
+           video.init(opt.vsync);
++          frame.init(video.win, video.ren);
+           SDL_SetWindowTitle(video.win, session_title.c_str());
+-          if (!desktop_session)
++          if (frame.enabled || !desktop_session)
+             return;
+           SDL_SetWindowMinimumSize(video.win, Video::W, Video::H);
+           SDL_SetWindowSize(video.win, Video::W * opt.window_scale,
+@@ -310,9 +328,10 @@
+           if (video.win)
+             SDL_SetWindowTitle(video.win, (session_title + (paused ? " - Paused" : "")).c_str());
+         };
+-        auto reset_guest = [&]() {
++        auto reset_guest = [&](bool wakingForUSB = false) {
++          frame.release(frameInput);
+ #if defined(__APPLE__) || defined(__linux__)
+-          if (bridge) bridge->reset();
++          if (bridge && !wakingForUSB) bridge->reset();
+ #endif
+           game_controller.release(bus);
+           bus.matrix_pressed.fill(0);
+@@ -380,6 +399,7 @@
+ #if defined(__APPLE__) || defined(__linux__)
+           if (bridge && !bridge->receive())
+             return false;
++          if (bridge && powered_off && bridge->attaching()) reset_guest(true);
+ #endif
+           if (quit || cpu.halted)
+             return false;
+@@ -394,6 +414,7 @@
+           open_window_if_due();
+           update_speed_title();
+           if (window_active) {
++            frame.tick(frameInput);
+             SDL_Event ev;
+             while (SDL_PollEvent(&ev)) {
+               if (ev.type == SDL_QUIT)
+@@ -402,7 +423,7 @@
+                   game_controller.event(bus, ev);
+               if (controller_command == ControllerCommand::TogglePause)
+                 toggle_pause();
+-              else if (controller_command == ControllerCommand::Reset)
++              else if (controller_command == ControllerCommand::Reset && !cableBusy())
+                 reset_guest();
+               else if (controller_command == ControllerCommand::Screenshot)
+                 save_screenshot();
+@@ -411,6 +432,17 @@
+                   ev.key.windowID == SDL_GetWindowID(video.win);
+               if (main_window_key && !ev.key.repeat) {
+                 switch (ev.key.keysym.sym) {
++                case SDLK_TAB:
++                  if (frame.enabled) {
++                    frame.release(frameInput);
++                    frame.toggle(video.win, video.ren);
++                    continue;
++                  }
++                  break;
++                case SDLK_F2:
++                  if (cableBusy()) continue;
++                  if (powered_off) { reset_guest(); continue; }
++                  break;
+                 case SDLK_F3:
+                   toggle_pause();
+                   continue;
+@@ -421,7 +453,7 @@
+                                      (session_title + (muted ? " - Muted" : "")).c_str());
+                   continue;
+                 case SDLK_F5:
+-                  reset_guest();
++                  if (!cableBusy()) reset_guest();
+                   continue;
+                 case SDLK_F9:
+                   save_screenshot();
+@@ -453,12 +485,21 @@
+               }
+               if (ev.type == SDL_WINDOWEVENT &&
+                   ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
++                frame.release(frameInput);
+                 // SDL may not deliver key-up events after focus moves away.
+                 bus.matrix_pressed.fill(0);
+                 bus.accelerometer.clear_directions();
+                 game_controller.release(bus);
+                 bus.set_touch(false, bus.touch_adc_x, bus.touch_adc_y);
+               }
++              if (frame.enabled &&
++                  (((ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP) &&
++                    ev.button.button == SDL_BUTTON_LEFT) ||
++                   (ev.type == SDL_MOUSEMOTION && (ev.motion.state & SDL_BUTTON_LMASK)))) {
++                if (frame.pointer(video.win, video.ren, ev, powered_off, cableBusy(),
++                                  frameInput, frameTouch)) reset_guest();
++                continue;
++              }
+               if (ev.type == SDL_MOUSEBUTTONDOWN &&
+                   ev.button.button == SDL_BUTTON_LEFT) {
+                 set_touch_from_window(true, ev.button.x, ev.button.y);
+@@ -485,7 +526,7 @@
+                 } else if (!input_binding_contains(opt.input_bindings,
+                                                    ev.key.keysym.sym)) {
+                   if (const std::optional<MatrixKey> key =
+-                               matrix_key_from_sdl(ev.key.keysym.sym)) {
++                               matrix_key_from_sdl(frame.keycode(ev.key.keysym.sym))) {
+                     // Alphabetic and punctuation keys remain direct MobiGo
+                     // keyboard input; the launcher customizes the handheld
+                     // controls above rather than turning normal text entry
+@@ -497,7 +538,8 @@
+             }
+           }
+ 
+-          if (paused) {
++          if (paused || powered_off) {
++            if (frame.enabled) frame.present(video.ren, video.tex, powered_off, cableBusy());
+ #ifndef __EMSCRIPTEN__
+             realtime.rebase();
+ #endif
+@@ -531,7 +573,8 @@
+               const bool should_be_down = cpu.insns >= touch.at &&
+                                           cpu.insns < touch.at + touch.duration;
+               if (should_be_down != scripted_touch_down) {
+-                set_touch_from_window(should_be_down, touch.x, touch.y);
++                const auto adc = screen_to_touch_adc(touch.x, touch.y, Video::W, Video::H);
++                bus.set_touch(should_be_down, adc.x, adc.y);
+                 scripted_touch_down = should_be_down;
+                 if (g_log) {
+                   g_log << "SCRIPTED TOUCH " << (should_be_down ? "DOWN" : "UP")
+@@ -626,7 +669,10 @@
+                         << (bus.poweroff_requested ? "gpio-d4-latch" : "sleep")
+                         << "; automatic wake disabled\n";
+                 }
+-                cpu.halted = true;
++                if (frame.enabled) {
++                  frame.release(frameInput);
++                  audio.set_host_suspended(true);
++                } else cpu.halted = true;
+                 break;
+               }
+             }
+@@ -650,7 +696,11 @@
+           if (window_active &&
+               cpu.insns - last_render_insn >= opt.render_interval &&
+               now >= next_present) {
+-            video.render(bus, cpu);
++            if (frame.enabled) {
++              video.compose(bus, cpu);
++              SDL_UpdateTexture(video.tex, nullptr, video.pixels.data(), Video::W * sizeof(uint32_t));
++              frame.present(video.ren, video.tex, powered_off, cableBusy());
++            } else video.render(bus, cpu);
+             last_render_insn = cpu.insns;
+             next_present =
+                 now + std::chrono::microseconds(1000000 / presentation_hz);

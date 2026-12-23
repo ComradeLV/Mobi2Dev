@@ -2,6 +2,7 @@
 #include "appearance.h"
 #include <QApplication>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -568,6 +569,16 @@ void LibraryWindow::buildTask() {
     taskMessage->setWordWrap(true);
     taskMessage->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(taskMessage);
+    auto *backupOptions = new QVBoxLayout;
+    backupOptions->setSpacing(4);
+    taskBackup = new appearance::CheckBox("Back up Downloads before installing");
+    taskBackup->setObjectName("installBackup");
+    backupOptions->addWidget(taskBackup, 0, Qt::AlignLeft);
+    taskBackupHint = label({}, "checkHint");
+    taskBackupHint->setIndent(0);
+    taskBackupHint->setWordWrap(true);
+    backupOptions->addWidget(taskBackupHint);
+    layout->addLayout(backupOptions);
     taskProgress = new QProgressBar;
     taskProgress->setTextVisible(false);
     taskProgress->setRange(0, 0);
@@ -578,15 +589,25 @@ void LibraryWindow::buildTask() {
     taskCancel = button("Cancel");
     taskBack = button("Back");
     taskConfirm = button("Install Game", "primary");
+    // Keep Cancel in place when the backup option changes the confirmation text.
+    taskConfirm->setMinimumWidth(180);
     taskBrowser = button("View on device", "primary");
     buttons->addStretch();
     for (auto *action : {taskCancel, taskBack, taskConfirm, taskBrowser}) buttons->addWidget(action);
     layout->addLayout(buttons);
     page->addWidget(card);
     page->addStretch();
+    connect(taskBackup, &QCheckBox::toggled, this, [this](bool checked) {
+        taskConfirm->setText(checked ? "Install Game" : "Install without backup");
+        taskBackupHint->setText(checked ?
+            "Saves a verified ZIP beside the MBA. This can take several minutes." :
+            "Skip this step only if you already have a current backup.");
+        taskBackup->setAccessibleDescription(taskBackupHint->text());
+    });
     connect(taskConfirm, &QPushButton::clicked, this, [this] { commitGameInstall(); });
     connect(taskCancel, &QPushButton::clicked, this, [this] {
         pendingInstall.reset();
+        pendingCleanup.reset();
         archiveBusy = false;
         returnFromInstall();
     });
@@ -625,6 +646,10 @@ void LibraryWindow::showTask(const QString &title, const QString &game, const QS
     taskGame->setText(game);
     taskGame->setVisible(!game.isEmpty());
     taskMessage->setText(message);
+    taskBackup->hide();
+    taskBackupHint->hide();
+    taskBackup->setChecked(true);
+    taskConfirm->setText("Install Game");
     taskIcon->setPixmap(appearance::glyph(Icon::Browse, QColor("#a6ceff"), 34));
     taskProgress->setVisible(progress);
     for (auto *button : {taskCancel, taskBack, taskConfirm, taskBrowser}) button->hide();

@@ -122,46 +122,58 @@ RestorePreview previewPhysicalRestore(const QString &path) {
 }
 
 namespace {
-BackupResult updatePhysicalDownloads(const QDir &backupFolder, const QByteArray &region,
+BackupResult updatePhysicalDownloads(const std::optional<QDir> &backupFolder, const QByteArray &region,
                                      const QByteArray &currentCatalog, const QList<QByteArray> &newNames,
                                      quint64 identity, const QString &action, const QString &success,
                                      const std::function<void(const SectorTransfer &)> &apply,
-                                     const Game *deletion = nullptr) {
-    const auto recoveryName = QString("Before %1 %2-%3.zip")
-        .arg(action, QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"),
-             QUuid::createUuid().toString(QUuid::Id128).left(8));
-    const auto recoveryPath = backupFolder.absoluteFilePath(recoveryName);
+                                     const Game *deletion = nullptr, const PartialInstall *partial = nullptr) {
+    if (partial && (!backupFolder || deletion || !newNames.isEmpty()))
+        return {"Partial cleanup requires a backup and an exclusive deletion target.", false};
+    QString recoveryPath;
     bool savedRecovery = false;
     try {
-        checkLocalBackupPath(recoveryPath);
-        const auto recoverySession = useDownloads([&](const SectorTransfer &transfer) {
-            const auto current = captureLiveDownloads(transfer, backupReadChunkBytes);
-            if (current.region != region || current.catalog != currentCatalog)
-                throw std::runtime_error("The console’s Downloads catalog changed after the preview.");
-            if (deletion) {
-                const auto bytes = current.games.value(deletion->filename.toLatin1().toUpper());
-                if (bytes.size() != deletion->bytes || !bytes.startsWith(deletion->mbaHeader))
-                    throw std::runtime_error("The selected game changed or is missing from the recovery backup.");
-            }
-            saveDownloadsBackup(recoveryPath, current);
-            const auto verified = loadDownloadsBackup(recoveryPath);
-            if (verified.region != current.region || verified.catalog != current.catalog || verified.games != current.games)
-                throw std::runtime_error("The recovery ZIP failed verification.");
-            savedRecovery = true;
-        }, identity);
-        if (!recoverySession.message.empty())
-            return {QString::fromStdString(recoverySession.message), false};
-        if (!savedRecovery)
-            return {"Could not save the recovery ZIP.", false};
+        if (backupFolder) {
+            const auto recoveryName = QString("Before %1 %2-%3.zip")
+                .arg(action, QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"),
+                     QUuid::createUuid().toString(QUuid::Id128).left(8));
+            recoveryPath = backupFolder->absoluteFilePath(recoveryName);
+            checkLocalBackupPath(recoveryPath);
+            const auto recoverySession = useDownloads([&](const SectorTransfer &transfer) {
+                const auto current = captureLiveDownloads(transfer, backupReadChunkBytes);
+                if (current.region != region || current.catalog != currentCatalog)
+                    throw std::runtime_error("The console’s Downloads catalog changed after the preview.");
+                if (partial && current.games.value(partial->filename) != partial->game.first(partial->partialBytes))
+                    throw std::runtime_error("The incomplete file changed or is missing from the backup.");
+                if (deletion) {
+                    const auto bytes = current.games.value(deletion->filename.toLatin1().toUpper());
+                    if (bytes.size() != deletion->bytes || !bytes.startsWith(deletion->mbaHeader))
+                        throw std::runtime_error("The selected game changed or is missing from the recovery backup.");
+                }
+                saveDownloadsBackup(recoveryPath, current);
+                const auto verified = loadDownloadsBackup(recoveryPath);
+                if (verified.region != current.region || verified.catalog != current.catalog || verified.games != current.games)
+                    throw std::runtime_error("The recovery ZIP failed verification.");
+                savedRecovery = true;
+            }, identity);
+            if (!recoverySession.message.empty())
+                return {QString::fromStdString(recoverySession.message), false};
+            if (!savedRecovery)
+                return {"Could not save the recovery ZIP.", false};
+        }
 
         const std::string folder = "A:\\" + region.toStdString() + "\\";
-        std::vector<std::string> paths{folder + "MBASORT.LST"};
+        std::vector<std::string> paths;
+        if (!partial) paths.push_back(folder + "MBASORT.LST");
         for (const auto &name : newNames) paths.push_back(folder + name.toStdString());
-        const auto target = deletion ? folder + deletion->filename.toUpper().toStdString() : std::string{};
+        std::string target;
+        if (deletion) target = folder + deletion->filename.toUpper().toStdString();
+        if (partial) target = folder + partial->filename.toStdString();
         const auto session = useDownloads(apply, identity, paths, target);
+        const auto note = savedRecovery ? "\nRecovery ZIP: " + recoveryPath :
+                                          QStringLiteral("\nNo recovery ZIP was created for this install.");
         if (!session.message.empty())
-            return {QString("%1\nRecovery ZIP: %2").arg(QString::fromStdString(session.message), recoveryPath), false};
-        return {QString("%1 Recovery ZIP: %2").arg(success, recoveryPath), true};
+            return {QString::fromStdString(session.message) + note, false};
+        return {success + note, true};
     } catch (const std::exception &error) {
         auto message = QString::fromUtf8(error.what());
         if (savedRecovery) message += "\nRecovery ZIP: " + recoveryPath;
@@ -179,23 +191,37 @@ BackupResult restorePhysicalDownloads(const QString &sourcePath, const RestorePl
 InstallPreview previewPhysicalInstall(const QString &path) {
     try {
         const auto game = readInstallGame(path);
-        std::optional<InstallPlan> plan;
+        InstallPreview result;
         const auto session = useDownloads([&](const SectorTransfer &transfer) {
-            plan = previewLiveInstall(transfer, game, backupReadChunkBytes);
+            result = previewInstallOrCleanup(transfer, game, backupReadChunkBytes);
         });
         if (!session.message.empty()) return {std::nullopt, QString::fromStdString(session.message)};
-        if (!plan) return {std::nullopt, "Could not read the console’s Downloads catalog."};
-        plan->deviceIdentity = session.registryId;
-        return {std::move(plan), {}};
+        if (result.partial) result.partial->deviceIdentity = session.registryId;
+        else if (result.plan) result.plan->deviceIdentity = session.registryId;
+        else return {std::nullopt, "Could not read the console’s Downloads catalog."};
+        return result;
     } catch (const std::exception &error) {
         return {std::nullopt, QString::fromUtf8(error.what())};
     }
 }
 
-BackupResult installPhysicalGame(const QString &sourcePath, const InstallPlan &plan) {
+BackupResult removePhysicalPartial(const QString &backupDirectory, const PartialInstall &partial) {
+    if (!partial.deviceIdentity || backupDirectory.isEmpty() || partial.partialBytes <= 0 ||
+        partial.partialBytes >= partial.game.size())
+        return {"Refresh Downloads and check the incomplete file again.", false};
+    return updatePhysicalDownloads(QDir(backupDirectory), partial.region, partial.catalog, {},
+        partial.deviceIdentity, "cleanup",
+        "Incomplete file removed. The Games menu is unchanged. Select the full MBA again to install it.",
+        [&](const SectorTransfer &transfer) { removeLivePartial(transfer, partial, backupReadChunkBytes); },
+        nullptr, &partial);
+}
+
+BackupResult installPhysicalGame(const QString &sourcePath, const InstallPlan &plan, InstallBackup backup) {
     if (!plan.deviceIdentity) return {"No physical console was verified for this install.", false};
     const QList<QByteArray> newNames = plan.copyGame ? QList<QByteArray>{plan.filename} : QList<QByteArray>{};
-    return updatePhysicalDownloads(QFileInfo(sourcePath).dir(), plan.region, plan.currentCatalog, newNames,
+    std::optional<QDir> backupFolder;
+    if (backup != InstallBackup::SkipOnce) backupFolder = QFileInfo(sourcePath).dir();
+    return updatePhysicalDownloads(backupFolder, plan.region, plan.currentCatalog, newNames,
         plan.deviceIdentity, "install", "Game installed and verified. Once the list refreshes, eject the console and unplug USB. Turn the MobiGo off and on before the first launch.",
         [&](const SectorTransfer &transfer) { installLiveGame(transfer, plan, backupReadChunkBytes); });
 }

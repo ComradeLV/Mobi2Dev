@@ -22,6 +22,9 @@ void restoreLiveDownloads(const SectorTransfer &transfer, const RestorePlan &pla
                           int readChunkBytes = 4096);
 InstallPlan previewLiveInstall(const SectorTransfer &transfer, const QByteArray &game,
                                int readChunkBytes = 4096);
+InstallPreview previewInstallOrCleanup(const SectorTransfer &transfer, const QByteArray &game,
+                                       int readChunkBytes);
+void removeLivePartial(const SectorTransfer &transfer, const PartialInstall &partial, int readChunkBytes);
 void installLiveGame(const SectorTransfer &transfer, const InstallPlan &plan,
                      int readChunkBytes = 4096, const VerifiedFileUpload &upload = {});
 void deleteLiveGame(const SectorTransfer &transfer, const Game &game);

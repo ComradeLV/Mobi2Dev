@@ -55,7 +55,9 @@ public:
     explicit DownloadsRestoreAccess(const std::vector<std::string> &paths, const std::string &remove = {})
         : paths(paths) {
         if (remove.size() == 21 && remove.substr(0, 3) == "A:\\" && remove[8] == '\\' &&
-            remove.substr(17) == ".MBA" && paths.size() == 1 && paths.front() == remove.substr(0, 9) + "MBASORT.LST" &&
+            remove.substr(17) == ".MBA" &&
+            // Partial-file cleanup permits no file writes, even to the catalog.
+            (paths.empty() || (paths.size() == 1 && paths.front() == remove.substr(0, 9) + "MBASORT.LST")) &&
             std::all_of(remove.begin() + 3, remove.begin() + 8, [](char c) { return c >= 'A' && c <= 'Z'; }) &&
             std::all_of(remove.begin() + 9, remove.begin() + 17, [](char c) { return c >= '0' && c <= '9'; })) {
             deletion.assign(Sector{}.size(), 0);

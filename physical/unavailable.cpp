@@ -29,7 +29,11 @@ InstallPreview previewPhysicalInstall(const QString &) {
     return {std::nullopt, "Physical USB installation is unavailable in this build."};
 }
 
-BackupResult installPhysicalGame(const QString &, const InstallPlan &) {
+BackupResult removePhysicalPartial(const QString &, const PartialInstall &) {
+    return {"Physical USB cleanup is unavailable in this build.", false};
+}
+
+BackupResult installPhysicalGame(const QString &, const InstallPlan &, InstallBackup) {
     return {"Physical USB installation is unavailable in this build.", false};
 }
 

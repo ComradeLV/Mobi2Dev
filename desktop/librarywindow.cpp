@@ -1,4 +1,5 @@
 #include "librarywindow.h"
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -232,10 +233,15 @@ LibraryWindow::LibraryWindow(QString emulator, QString firmware)
     connect(&archiveWatcher, &QFutureWatcher<BackupResult>::finished, this, [this] {
         const auto result = archiveWatcher.result();
         const bool wasDelete = deleting;
-        const bool reload = wasDelete || ((restoring || installing) && result.complete);
+        const bool reload = wasDelete || ((restoring || installing || cleaning) && result.complete);
         const bool wasInstall = installing;
-        archiveBusy = restoring = installing = deleting = false;
-        if (wasInstall) finishInstall(result.complete, result.message);
+        const bool wasCleanup = cleaning;
+        archiveBusy = restoring = installing = deleting = cleaning = false;
+        if (wasCleanup) {
+            storagePanel->hide();
+            finishInstall(result.complete, result.message);
+            taskTitle->setText(result.complete ? "Cleanup complete" : "Cleanup couldn’t finish");
+        } else if (wasInstall) finishInstall(result.complete, result.message);
         else setInfoMessage(result.message);
         if (reload && device->currentIndex() == Virtual) {
             storagePanel->hide();
@@ -311,6 +317,7 @@ void LibraryWindow::selectInstallGame(const QString &path) {
         return;
     }
     pendingInstall.reset();
+    pendingCleanup.reset();
     showTask("Preparing installation", QFileInfo(path).fileName(),
              "Checking the MBA and reading the console’s Downloads catalog.", true);
     installFile = path;
@@ -340,6 +347,28 @@ void LibraryWindow::selectInstallGame(const QString &path) {
 }
 
 void LibraryWindow::confirmGameInstall(const InstallPreview &result) {
+    if (result.partial) {
+        const auto &partial = *result.partial;
+        if (device->currentIndex() != Physical || !canInstall() || !partial.deviceIdentity ||
+            currentLibrary.deviceIdentity != partial.deviceIdentity) {
+            archiveBusy = false;
+            finishInstall(false, "Connection changed. Refresh Downloads before cleanup.");
+            updateActions();
+            return;
+        }
+        pendingCleanup = partial;
+        showTask("Remove incomplete file?", QString::fromLatin1(partial.filename) + "   →   " + device->currentText(),
+            QString("This file is absent from Games in %1. All %2 bytes match the start of the selected %3-byte MBA.\n\n"
+                    "Mobi2Dev will save and verify a Downloads ZIP in your home folder, then remove only this incomplete file. "
+                    "The Games menu stays unchanged. Installation is a separate step.")
+                .arg(QString::fromLatin1(partial.region)).arg(partial.partialBytes).arg(partial.game.size()), false);
+        taskConfirm->setText("Remove incomplete file");
+        taskConfirm->setEnabled(true);
+        taskConfirm->show();
+        taskCancel->show();
+        taskCancel->setFocus();
+        return;
+    }
     if (!result.plan || result.plan->currentCatalog == result.plan->proposedCatalog) {
         archiveBusy = false;
         finishInstall(bool(result.plan), result.plan ? "This game is already in My Downloads." : result.message);
@@ -350,31 +379,50 @@ void LibraryWindow::confirmGameInstall(const InstallPreview &result) {
     const auto &plan = *pendingInstall;
     const auto name = QString::fromLatin1(plan.filename);
     const auto title = plan.title.isEmpty() ? name : plan.title;
-    auto message = QString("%1 will be added to My Downloads → Games in %2.")
+    const auto message = (plan.copyGame ?
+        QString("%1 will be added to My Downloads → Games in %2.") :
+        QString("%1 is already in %2 and matches the selected MBA exactly. Only the missing Games menu entry will be added."))
         .arg(name, QString::fromLatin1(plan.region));
-    if (device->currentIndex() == Physical)
-        message += "\nA recovery ZIP will be saved beside the MBA before installation.";
     showTask("Check and confirm", title + "   →   " + device->currentText(), message, false);
+    const bool physical = device->currentIndex() == Physical;
+    taskBackup->setVisible(physical);
+    taskBackupHint->setVisible(physical);
     taskConfirm->setEnabled(canInstall());
     taskConfirm->show();
     taskCancel->show();
 }
 
 void LibraryWindow::commitGameInstall() {
+    if (pendingCleanup) {
+        const auto partial = *pendingCleanup;
+        if (!canInstall() || device->currentIndex() != Physical ||
+            currentLibrary.deviceIdentity != partial.deviceIdentity) return;
+        pendingCleanup.reset();
+        cleaning = true;
+        showTask("Cleaning up interrupted install", taskGame->text(),
+            "Backing up Downloads, then rechecking and removing the incomplete file. Keep USB connected…", true);
+        const auto directory = defaultFileDirectory().absolutePath();
+        archiveWatcher.setFuture(QtConcurrent::run([directory, partial] {
+            return removePhysicalPartial(directory, partial);
+        }));
+        return;
+    }
     if (!pendingInstall || !canInstall()) return;
     const auto plan = *pendingInstall;
     pendingInstall.reset();
     const bool physical = device->currentIndex() == Physical;
-    showTask("Installing game", taskGame->text(),
-             physical ? "Saving a recovery ZIP before copying and verifying the game." :
-                        "Copying and verifying the game over virtual USB.", true);
+    const auto backup = taskBackup->isChecked() ? InstallBackup::Create : InstallBackup::SkipOnce;
+    QString progress = "Copying and verifying the game over virtual USB…";
+    if (physical)
+        progress = backup == InstallBackup::Create ?
+            "Saving a recovery ZIP, then installing and verifying the game. Keep USB connected…" :
+            "Installing and verifying the game without a new backup. Keep USB connected…";
+    showTask("Installing game", taskGame->text(), progress, true);
     installing = true;
-    setInfoMessage(physical ? "Saving a recovery ZIP before installing the game…" :
-                              "Installing and verifying the game over virtual USB…");
     updateActions();
     if (physical) {
-        archiveWatcher.setFuture(QtConcurrent::run([path = installFile, plan] {
-            return installPhysicalGame(path, plan);
+        archiveWatcher.setFuture(QtConcurrent::run([path = installFile, plan, backup] {
+            return installPhysicalGame(path, plan, backup);
         }));
         return;
     }
@@ -619,7 +667,7 @@ void LibraryWindow::showResult(const Library &result) {
     currentLibrary = result;
     physicalReady = device->currentIndex() == Physical && result.loaded && result.deviceIdentity;
     if (workspacePages->currentIndex() == PickerPage && !canInstall()) selectPage(BrowserPage);
-    if (pendingInstall && !canInstall()) {
+    if ((pendingInstall || pendingCleanup) && !canInstall()) {
         taskConfirm->setEnabled(false);
         taskMessage->setText("The connection was lost. Cancel and reconnect before installing.");
     }

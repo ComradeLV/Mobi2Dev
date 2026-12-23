@@ -7,6 +7,7 @@
 #include <QSettings>
 #include <QThread>
 
+class QCheckBox;
 class QComboBox;
 class QDir;
 class QLabel;
@@ -115,12 +116,15 @@ private:
     QLabel *taskTitle;
     QLabel *taskGame;
     QLabel *taskMessage;
+    QCheckBox *taskBackup;
+    QLabel *taskBackupHint;
     QProgressBar *taskProgress;
     QPushButton *taskConfirm;
     QPushButton *taskCancel;
     QPushButton *taskBack;
     QPushButton *taskBrowser;
     std::optional<InstallPlan> pendingInstall;
+    std::optional<PartialInstall> pendingCleanup;
     Library currentLibrary;
     QStringList packagePaths;
     QList<LocalPackage> packages;
@@ -152,6 +156,7 @@ private:
     bool archiveBusy = false;
     bool restoring = false;
     bool installing = false;
+    bool cleaning = false;
     bool deleting = false;
     QString installFile;
     QString restoreArchive;

@@ -25,6 +25,23 @@ Use a complete, assembled NAND. Split files alone will fail validation. If both 
 5. Click **Disconnect USB**. After an install, the emulator restarts from saved storage. A browsing-only session normally detaches without a restart.
 6. In the console window open **My Downloads → Games** and select the tile. The game appears in Downloads only. To check persistence, stop and start the emulator again with the same input set.
 
+## Play with the handheld controls
+
+Click the screen to tap it. Use the blue frame around the display for the console buttons. You can also use your keyboard.
+
+| Frame control | Keyboard | Action |
+| --- | --- | --- |
+| Direction pad and yellow checkmark | Arrow keys and left Ctrl | Move and select |
+| Exit and Help | Esc and F1 | Send the game its Exit or Help button |
+| Volume − and + | F7 and F8 | Adjust the guest volume |
+| Sun | F6 | Send the brightness button |
+| Green power button | F2 | Request power off, then press again to boot |
+| QWERTY | Tab | Show or hide the keyboard drawer |
+
+You can type directly with the drawer closed. The **DE Y/Z** setting compensates for the Y and Z positions on the tested German firmware. Click it to switch to **US Y/Z** for firmware with the standard QWERTY positions.
+
+Powering off leaves the companion window open. The power button shows **USB** and stays disabled while the virtual cable is connected or a transfer is pending. Disconnect USB before playing. To use the plain display, start Mobi2Dev with `MOBI2DEV_FRAME=0` in its environment.
+
 ## Where changes go
 
 The desktop creates a writable copy keyed by the SHA-256 digest of the original NAND. On macOS, the normal location is

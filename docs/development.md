@@ -40,15 +40,17 @@ app=./build/mobi2dev.app/Contents/MacOS/mobi2dev
 
 ## Default tests
 
-Run `ctest --test-dir build --output-on-failure` after each change. In a fresh build the five tests use no firmware, hardware, network or administrator access.
+Run `ctest --test-dir build --output-on-failure` after each change. In a fresh build the default tests use no firmware, hardware, network or administrator access.
 
 | Test | Checks |
 | --- | --- |
 | `library_flow` | Offscreen Qt navigation, install, cancellation, deletion and saved index behavior with a fake connector |
+| `physical_install` (macOS) | Backup defaults, one-time opt-out, device identity and permitted write paths using a simulated disk session |
 | `stockindex` | Catalog parsing and metadata from temporary synthetic files |
 | `storage_info` | Storage mailbox response validation |
 | `missing_firmware` | An empty folder fails before starting a companion |
 | `downloadbackup` | Archive round-trip and invalid input handling |
+| `install_preview` | Simulated USB reads for missing, incomplete, different and identical unlisted files |
 
 ## Optional private tests
 

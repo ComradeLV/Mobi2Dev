@@ -423,18 +423,54 @@ QByteArray appendInstallEntry(const QByteArray &catalog, qsizetype count, const 
     return result;
 }
 
-InstallPlan previewInstall(const Mailbox &mailbox, const QByteArray &game) {
-    const auto name = installFilename(game, game.size());
-    const auto current = locateCatalog(mailbox);
-    const auto index = parseStockIndex(current.bytes, "Downloads", QString::fromLatin1(current.region));
-    const auto listed = std::any_of(index.games.cbegin(), index.games.cend(), [&name](const Game &entry) {
+bool inGames(const Library &index, const QByteArray &name) {
+    if (!index.loaded) throw std::runtime_error("Invalid Downloads catalog.");
+    return std::any_of(index.games.cbegin(), index.games.cend(), [&name](const Game &entry) {
         return entry.filename.toLatin1().toUpper() == name;
     });
+}
+
+bool matchesPartial(const Mailbox &mailbox, const LiveCatalog &current,
+                    const QByteArray &name, const QByteArray &game, qsizetype length) {
+    if (length < mba::metadataBytes || length >= game.size() ||
+        current.files.value(name) != length || inGames(parseStockIndex(current.bytes, "Downloads", {}), name))
+        return false;
+    const auto bytes = mailbox.readVerifiedFile(current.folder() + name, length);
+    if (bytes != game.first(length))
+        throw std::runtime_error(("The console already uses " + name + " for a shorter file. Its contents do not "
+            "match the start of this MBA. Cleanup blocked. No file was removed.").constData());
+    return true;
+}
+
+InstallPlan previewInstall(const Mailbox &mailbox, const QByteArray &game, const LiveCatalog &current) {
+    const auto name = installFilename(game, game.size());
+    const auto index = parseStockIndex(current.bytes, "Downloads", QString::fromLatin1(current.region));
+    const auto listed = inGames(index, name);
     const auto existing = current.files.constFind(name);
     const bool copy = existing == current.files.cend();
-    if ((copy && listed) || (!copy && (*existing != game.size() ||
-        mailbox.readVerifiedFile(current.folder() + name, *existing) != game)))
-        throw std::runtime_error(("The console already uses " + name + " for a different or missing game.").constData());
+    if (copy && listed)
+        throw std::runtime_error(("Games lists " + name + " but the file is missing from " +
+            current.region + ". Installation stopped. Check your Downloads backup.").constData());
+    if (!copy) {
+        const auto location = listed ? "Games lists this file." : "This file is absent from the Games menu.";
+        const auto conflict = [&](const QByteArray &detail) {
+            throw std::runtime_error(("The console already uses " + name + " in " + current.region + ". " +
+                location + "\n" + detail + "\nNo file was overwritten.").constData());
+        };
+        if (*existing != game.size()) {
+            const auto sizes = "Console: " + QByteArray::number(*existing) + " bytes. Selected MBA: " +
+                QByteArray::number(game.size()) + " bytes.";
+            conflict(*existing < game.size() ? sizes + " The transfer may have been interrupted." : sizes);
+        }
+        const auto bytes = mailbox.readVerifiedFile(current.folder() + name, *existing);
+        if (bytes != game) {
+            const auto fingerprint = [](const QByteArray &data) {
+                return QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex().left(12);
+            };
+            conflict("The files have the same size but different contents. SHA-256 prefixes: console " +
+                fingerprint(bytes) + ", selected MBA " + fingerprint(game) + ".");
+        }
+    }
 
     if (!listed) {
         for (auto file = current.files.cbegin(); file != current.files.cend(); ++file) {
@@ -662,13 +698,43 @@ Game inspectInstallGame(const QString &path) {
 }
 
 InstallPlan previewLiveInstall(const SectorTransfer &transfer, const QByteArray &game, int readChunkBytes) {
-    return previewInstall(Mailbox(transfer, readChunkBytes), game);
+    const Mailbox mailbox(transfer, readChunkBytes);
+    return previewInstall(mailbox, game, locateCatalog(mailbox));
+}
+
+InstallPreview previewInstallOrCleanup(const SectorTransfer &transfer, const QByteArray &game, int readChunkBytes) {
+    const auto name = installFilename(game, game.size());
+    const Mailbox mailbox(transfer, readChunkBytes);
+    const auto current = locateCatalog(mailbox);
+    const auto length = current.files.value(name);
+    if (matchesPartial(mailbox, current, name, game, length))
+        return {std::nullopt, {}, PartialInstall{current.region, current.bytes, name, game, length}};
+    return {previewInstall(mailbox, game, current), {}};
+}
+
+void removeLivePartial(const SectorTransfer &transfer, const PartialInstall &partial, int readChunkBytes) {
+    const auto name = installFilename(partial.game, partial.game.size());
+    const Mailbox mailbox(transfer, readChunkBytes);
+    const auto current = locateCatalog(mailbox);
+    if (name != partial.filename || current.region != partial.region || current.bytes != partial.catalog ||
+        !matchesPartial(mailbox, current, name, partial.game, partial.partialBytes))
+        throw std::runtime_error("The partial file or catalog changed. No file was removed.");
+
+    const auto path = current.folder() + name;
+    auto expected = current.files;
+    expected.remove(name);
+    // At most one delete request. A lost reply must never trigger a retry.
+    mailbox.deleteFile(path);
+    const auto checked = locateCatalog(mailbox);
+    if (checked.region != current.region || checked.bytes != current.bytes || checked.files != expected)
+        throw std::runtime_error("Could not verify cleanup. Refresh Downloads before making further changes.");
+    mailbox.requirePathType(path, true);
 }
 
 void installLiveGame(const SectorTransfer &transfer, const InstallPlan &plan, int readChunkBytes,
                      const VerifiedFileUpload &upload) {
     const Mailbox mailbox(transfer, readChunkBytes);
-    const auto fresh = previewInstall(mailbox, plan.game);
+    const auto fresh = previewInstall(mailbox, plan.game, locateCatalog(mailbox));
     if (fresh.region != plan.region || fresh.currentCatalog != plan.currentCatalog ||
         fresh.proposedCatalog != plan.proposedCatalog || fresh.filename != plan.filename ||
         fresh.copyGame != plan.copyGame)
